@@ -1,3 +1,11 @@
+// FogSix - volumetric fog for Single Player Tarkov
+// Copyright (C) 2026 matsix
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+// License version 3 as published by the Free Software Foundation. It is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
+
 using BepInEx;
 using BepInEx.Logging;
 using FogSix.Patches;
@@ -8,7 +16,7 @@ using UnityEngine.SceneManagement;
 
 namespace FogSix
 {
-    [BepInPlugin("com.matsix.fogsix", "FogSix", "1.0.1")]
+    [BepInPlugin("com.matsix.fogsix", "FogSix", "1.0.3")]
     public class Plugin : BaseUnityPlugin
     {
         public static ManualLogSource MyLog;
@@ -37,6 +45,8 @@ namespace FogSix
         // periodic re-scan runs during the raid. Dynamic per-weapon tac-lights (incl. bots that spawn
         // mid-raid) don't need one either: they self-register the moment their weapon is equipped
         // (FogLightSpawnPatch). Harmless on non-raid scenes.
+        // A map loads as many sub-scenes: each restarts the wait, so the scans run once after the last of them.
+        // The first pass must wait too - a pass at 0 s runs inside StartCoroutine, once per sub-scene.
         private Coroutine _loadScan;
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
@@ -46,10 +56,10 @@ namespace FogSix
 
         private IEnumerator RaidLoadScans()
         {
-            float[] delays = { 0f, 3f, 8f, 15f }; // ~0/3/11/26s after load, then done
+            float[] delays = { 2f, 3f, 8f, 15f }; // ~2/5/13/28 s after the last scene load, then done
             foreach (float d in delays)
             {
-                if (d > 0f) yield return new WaitForSeconds(d);
+                yield return new WaitForSeconds(d);
                 FogRenderer.FixGlassQueues();
                 FogLights.Rescan();
                 FogShadows.Rescan();

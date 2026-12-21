@@ -1,3 +1,11 @@
+// FogSix - volumetric fog for Single Player Tarkov
+// Copyright (C) 2026 matsix
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+// License version 3 as published by the Free Software Foundation. It is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
+
 using BepInEx;
 using BepInEx.Configuration;
 
@@ -120,10 +128,10 @@ namespace FogSix.Source
             Debug = config.Bind("General", "Debug Log", false,
                 Adv("Log the live weather Fog value + computed density and the light/fog CPU timings once a second."));
 
-            DensityScale = config.Bind("Look", "Density Scale", 0.03f,
+            DensityScale = config.Bind("Look", "Density Scale", 0.015f,
                 new ConfigDescription("Fog extinction at FULL fog (when WeatherCurve.Fog reaches 'Full Fog At'). " +
-                    "~0.03 cuts player visibility to roughly what SAIN cuts bot vision to in heavy fog (~40%), so " +
-                    "it stays fair; raise for thicker fog (but then you see less far than the bots do).",
+                    "~0.03 cuts player visibility to roughly what SAIN cuts bot vision to in heavy fog (~40%); " +
+                    "lower you see further than the bots do, higher less far.",
                     new AcceptableValueRange<float>(0f, 0.2f)));
             FogFullAt = config.Bind("Look", "Full Fog At", 0.075f,
                 Adv("The WeatherCurve.Fog value treated as FULL (max-density) fog. 0.075 = Tarkov's 'Heavy fog', " +
@@ -272,7 +280,7 @@ namespace FogSix.Source
                 "Thin the fog inside buildings. Primary: the game's own indoor shelter volumes, cleared exactly " +
                 "along each view ray (correct through windows, any room size). Fallback for interiors those " +
                 "don't cover: Tarkov's per-pixel interior mask, distance-gated. Off = fog fills interiors.");
-            InteriorFogReduction = config.Bind("Interiors", "Interior Reduction", 0.8f,
+            InteriorFogReduction = config.Bind("Interiors", "Interior Reduction", 0.95f,
                 new ConfigDescription("How much to thin the fog inside buildings. 0 = no change, 1 = fully clear " +
                     "indoors.", new AcceptableValueRange<float>(0f, 1f)));
             InteriorVolumes = config.Bind("Interiors", "Interior Shelter Volumes", true,

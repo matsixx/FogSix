@@ -1,3 +1,11 @@
+// FogSix - volumetric fog for Single Player Tarkov
+// Copyright (C) 2026 matsix
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+// License version 3 as published by the Free Software Foundation. It is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
+
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
@@ -123,14 +131,20 @@ namespace FogSix.Source
             Plugin.MyLog.LogInfo(sb.ToString());
         }
 
+        // _FogSixGlassOn, read by every glass shader that fogs from FogSix (the port, TraceSix's glass):
+        // 1 = the integration volume below is this render's; 2 = FogSix drew this render without one and the
+        // game's analytic values (_Density, _ScatteringTex) are stale - Fog Transparents off - so no fog on the
+        // glass; 0 = the analytic values are live (Fog Transparents drives them, or the game's own fog runs).
+        private static readonly int IdOn = Shader.PropertyToID("_FogSixGlassOn");
+
         // Called right after the froxel volume is built (FogFroxels.Render): hand the glass the integration
-        // volume + the same distance/interior parameters the opaque apply pass uses. `integ` null = the
-        // volume isn't available this render (per-slice froxels) -> the glass uses the game's analytic fog.
+        // volume + the same distance/interior parameters the opaque apply pass uses. Published whatever
+        // Volumetric Glass says (that setting swaps the port onto the game's windows; TraceSix's glass reads the
+        // volume too). `integ` null = the volume isn't available this render (per-slice froxels): see Off.
         public static void Publish(Material mat, RenderTexture integ)
         {
-            bool on = integ != null && FogConfig.VolumetricGlass.Value;
-            Shader.SetGlobalFloat("_FogSixGlassOn", on ? 1f : 0f);
-            if (!on) return;
+            if (integ == null) { Off(); return; }
+            Shader.SetGlobalFloat(IdOn, 1f);
             Shader.SetGlobalTexture("_FogSixIntegVol", integ);
             Shader.SetGlobalVector("_FogSixGlassParams", new Vector4(
                 mat.GetFloat("_FogStartDist"), mat.GetFloat("_FogMaxDist"),
@@ -140,11 +154,18 @@ namespace FogSix.Source
                 mat.GetFloat("_FogInteriorSoftness"), mat.GetFloat("_FogInteriorChannel")));
         }
 
-        // Any render that doesn't build the volume (legacy path, clear-weather early-out) must clear the flag,
-        // or the glass would read a stale volume from an earlier camera/frame.
+        // Any render of FogSix's that doesn't build the volume (legacy path, clear-weather early-out, FogSix
+        // off in VR: no fog drawn) must clear the flag, or the glass would read a stale volume from an earlier
+        // camera/frame - and with Fog Transparents off the analytic values are stale too: no fog then.
         public static void Off()
         {
-            Shader.SetGlobalFloat("_FogSixGlassOn", 0f);
+            Shader.SetGlobalFloat(IdOn, FogConfig.TransparentFog.Value ? 0f : 2f);
+        }
+
+        // The game's own fog draws this render (FogSix off on a flat screen, or not ready): its values are live.
+        public static void GameFog()
+        {
+            Shader.SetGlobalFloat(IdOn, 0f);
         }
     }
 }

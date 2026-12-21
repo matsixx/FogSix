@@ -7,8 +7,8 @@ lights up around your flashlight. Works on flatscreen and in VR.
 Support my work on Ko-fi: https://ko-fi.com/matsix
 
 The fog follows the game's own weather. It only gets thick when the weather calls for fog, which is the same
-value the game and SAIN use to cut bot vision. By default your visibility in heavy fog roughly matches the
-bots', so the fog stays fair.
+value the game and SAIN use to cut bot vision. By default you see somewhat further in heavy fog than the bots
+do; set **Density Scale** to about 0.03 for the same visibility as theirs.
 
 Releases here include a server side mod I made specifically for FogSix: https://github.com/matsixx/SPT-DynamicFog
 
@@ -48,7 +48,7 @@ These are the main ones. The Advanced view has many more.
 | Setting | Default | What it does |
 |---|---|---|
 | Enabled | On | Off restores Tarkov's fog on flatscreen. In VR it removes the fog. |
-| Density Scale | 0.03 | How thick the fog gets at full fog. Raising it makes fog thicker than what the bots experience. |
+| Density Scale | 0.015 | How thick the fog gets at full fog. About 0.03 matches what SAIN's bots see in heavy fog; lower and you see further than they do, higher less far. |
 | Ground Fog | On | Anchors the fog layer to the map's ground. Off makes it follow your height. |
 | Height Falloff | 0.04 | How quickly the fog thins with altitude. Smaller makes a taller layer. |
 | Height Offset | 0 | Raises or lowers the fog layer. |
@@ -59,7 +59,7 @@ These are the main ones. The Advanced view has many more.
 | Max Lights | 24 | How many lights can glow at once. The most important nearby lights win. |
 | Sun Shadows | On | God rays. |
 | Interior Fog Thinning | On | Thins the fog indoors. |
-| Interior Reduction | 0.8 | How much it thins. 1 is fully clear indoors. |
+| Interior Reduction | 0.95 | How much it thins. 1 is fully clear indoors. |
 | Volumetric Glass | On | Windows fog from the volumetric fog. |
 | Max Distance | 2000 | How far the fog reaches, in metres. |
 | Froxel Resolution | High | Detail of the fog volume. Medium is usually plenty. |
@@ -75,7 +75,7 @@ The fog volume is small, so the cost is mostly fixed. If you need frames back:
 
 ## Compatibility
 
-- **SAIN:** the default density is matched to SAIN's fog penalty on bot vision.
+- **SAIN:** a **Density Scale** of about 0.03 matches SAIN's fog penalty on bot vision. The default is thinner, so you see further than the bots.
 - **SPT-VR:** FogSix is the fog SPT-VR uses.
 
 ## Building from source
@@ -100,4 +100,13 @@ this repository.
 
 ## License
 
-The code in this repository is licensed under the GNU General Public License v3.0. See `LICENSE.txt`.
+Copyright (C) 2026 matsix
+
+The code in this repository is free software: you can redistribute it and/or modify it under the terms of the GNU
+General Public License version 3 as published by the Free Software Foundation.
+
+It is distributed in the hope that it will be useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public License along with it in `LICENSE.txt`. If not, see
+<https://www.gnu.org/licenses/>.

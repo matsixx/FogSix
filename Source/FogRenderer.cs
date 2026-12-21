@@ -1,3 +1,11 @@
+// FogSix - volumetric fog for Single Player Tarkov
+// Copyright (C) 2026 matsix
+//
+// This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public
+// License version 3 as published by the Free Software Foundation. It is distributed in the hope that it will be useful,
+// but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+// See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
+
 using BepInEx;
 using EFT.Weather;
 using System;
@@ -130,10 +138,10 @@ namespace FogSix.Source
         private static bool RenderImpl(TOD_Scattering scattering, RenderTexture source, RenderTexture destination)
         {
             if (_mat == null) LoadShader();
-            if (_mat == null) return true;                  // bundle missing -> fall back to vanilla fog
+            if (_mat == null) { FogGlass.GameFog(); return true; }   // bundle missing -> fall back to vanilla fog
 
             Camera cam = scattering.GetComponent<Camera>();
-            if (cam == null) return true;
+            if (cam == null) { FogGlass.GameFog(); return true; }
 
             // Density is driven by the WEATHER fog value (WeatherCurve.Fog) — the same value SAIN/EFT read to
             // cut bot vision in fog. So fog only shows up when the weather is genuinely foggy, i.e. exactly
@@ -164,7 +172,7 @@ namespace FogSix.Source
             if (density <= 0.00001f && !FogConfig.GroundMist.Value)
             {
                 DriveTransparentFog(scattering, cam, 0f); // glass clears with the weather too
-                FogGlass.Off();                           // no volume this render -> analytic glass fog
+                FogGlass.Off();                           // no volume this render: the glass clears too
                 Graphics.Blit(source, destination);
                 return false;
             }
@@ -337,6 +345,10 @@ namespace FogSix.Source
             _mat.SetFloat("_FogShadowDir", FogConfig.SunShadowFlip.Value ? -1f : 1f);
             _mat.SetFloat("_FogShadowMaxDist", FogConfig.SunShadowDistance.Value);
             _mat.SetFloat("_FogShadowSoftness", FogConfig.SunShadowSoftness.Value);
+            // TraceSix (Ray Tracing on) takes the map out of the game's sun shadow map and traces one for the shafts over this
+            // reach instead (_TraceSixSunMap*, read by the shader); said each frame, so it stops when the fog does
+            Shader.SetGlobalFloat("_FogSixShadowReach", shadowOn ? FogConfig.SunShadowDistance.Value : 0f);
+            Shader.SetGlobalFloat("_FogSixShadowFrame", Time.frameCount);
             _mat.SetFloat("_FogDustAmount", FogConfig.ShaftDust.Value);
             _mat.SetFloat("_FogDustScale", FogConfig.ShaftDustScale.Value);
             _mat.SetFloat("_FogDustFadeDist", Mathf.Max(1f, FogConfig.DustDistance.Value));
@@ -507,7 +519,6 @@ namespace FogSix.Source
         private static LevelSettings _level;
         private static bool _haveLevel;
         private static float _levelZero, _levelFalloff;
-        private static string _levelName = "";
         private static bool _warnedNoLevel;
 
         internal static void SetLevel(LevelSettings level)
@@ -528,7 +539,6 @@ namespace FogSix.Source
             _haveLevel = true;
             _levelZero = level.ZeroLevel;
             _levelFalloff = level.HeightFalloff;
-            _levelName = level.name;
             _warnedNoLevel = false;
         }
 
