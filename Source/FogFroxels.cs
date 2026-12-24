@@ -30,6 +30,10 @@ namespace FogSix.Source
         // this flips the volume's V convention for the writer and both readers together.
         public static bool flipSliceV = false;
 
+        // Live A/B: a slice with a wall through it holds only the fog in front of the wall. False = the whole slice's
+        // fog, which shows the fog behind walls on the near side, in bands.
+        public static bool stopAtSurfaces = true;
+
         private const float Near = 0.5f;   // first slice distance, metres
         private const int PassFroxel = 7;
         private const int PassApply = 8;
@@ -39,6 +43,12 @@ namespace FogSix.Source
         private static readonly int ScatterVolId = Shader.PropertyToID("_FogScatterVol");
         private static readonly int IntegVolId = Shader.PropertyToID("_FogIntegVol");
         private static readonly int UseIntegId = Shader.PropertyToID("_FogUseInteg");
+        private static readonly int SurfaceId = Shader.PropertyToID("_FogSurface");
+        private static readonly int SurfaceOnId = Shader.PropertyToID("_FogSurfaceOn");
+        private static readonly int GridId = Shader.PropertyToID("_FogGrid");
+
+        // How far each froxel column sees; drawn anew before every volume, so all cameras and eyes share it.
+        private static RenderTexture _surface;
 
         // Per camera AND eye (mono / left / right). The scope camera has its own TOD_Scattering and renders
         // fog too — keyed by eye alone, flatscreen main + scope shared one volume and each reprojected the
@@ -91,6 +101,7 @@ namespace FogSix.Source
             mat.SetVector("_FogPrevCamPos", v.prevCamPos);
             mat.SetFloat("_FogVolFlipY", flipSliceV ? 1f : 0f);
             if (v.valid) mat.SetTexture("_FogHistVol", v.read);
+            RenderSurface(mat, w, h);
 
             // Populate the scattering volume. Graphics.Blit with no destination renders into the CURRENTLY
             // ACTIVE target: all slices at once (layered, one draw per 32) or one slice per draw.
@@ -133,6 +144,28 @@ namespace FogSix.Source
                 FogGlass.Publish(mat, null);
                 Graphics.Blit(source, destination, mat, PassApply);
             }
+        }
+
+        private static void RenderSurface(Material mat, int w, int h)
+        {
+            int pass = stopAtSurfaces ? mat.FindPass("FROXEL_SURFACE") : -1;   // -1: a bundle from before the pass
+            mat.SetFloat(SurfaceOnId, pass >= 0 ? 1f : 0f);
+            if (pass < 0) return;
+
+            if (_surface == null || _surface.width != w || _surface.height != h)
+            {
+                DestroyRT(_surface);
+                _surface = new RenderTexture(w, h, 0, RenderTextureFormat.RFloat)
+                {
+                    name = "FogSix Froxel Surface",
+                    filterMode = FilterMode.Point,
+                    wrapMode = TextureWrapMode.Clamp,
+                };
+                _surface.Create();
+            }
+            mat.SetVector(GridId, new Vector4(1f / w, 1f / h, w, h));
+            Graphics.Blit(null, _surface, mat, pass);
+            mat.SetTexture(SurfaceId, _surface);
         }
 
         private static void BlitLayered(Material mat, RenderTexture target, int slices, int pass)

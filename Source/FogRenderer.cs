@@ -38,7 +38,7 @@ namespace FogSix.Source
         // standalone mod, so no dependency on CloudSix): fog sits at ground level, hence the full column; warmth
         // scales the sunset reddening. See CloudSix CustomCloudController.SunTransmittanceColor.
         private static readonly Vector3 SunBetaR = new Vector3(5.802e-3f, 13.558e-3f, 33.1e-3f);
-        private const float SunBetaMExt = 8.396e-3f;   // Mie scattering 3.996e-3 + absorption 4.40e-3
+        private const float SunBetaMExt = 4.44e-3f;    // Mie scattering 3.996e-3 + absorption 0.444e-3 (CloudSix's)
         private static readonly Vector3 SunBetaO = new Vector3(0.650e-3f, 1.881e-3f, 0.085e-3f);
         private static Color SunTransmittanceColor(float sunElevSin, float warmth)
         {
@@ -50,6 +50,68 @@ namespace FogSix.Source
             Color t = new Color(Mathf.Exp(-od.x), Mathf.Exp(-od.y), Mathf.Exp(-od.z), 1f);
             float m = Mathf.Max(t.r, Mathf.Max(t.g, t.b));
             return m > 1e-4f ? new Color(t.r / m, t.g / m, t.b / m, 1f) : Color.white;
+        }
+
+        // Fog colour from CloudSix's sky. CloudSix publishes its sky each frame while its Custom Sky is on
+        // (_CloudSixSkyView / _CloudSixTransLut / _CloudSixSkyParams, z = the frame it was set); globals keep
+        // their last value, so an old frame = no CloudSix sky. Shader pass SKY_DISC bakes the low sky's colour
+        // by view direction + the sun colour into a small map once a frame (world directions: every camera and eye
+        // shares it).
+        private static RenderTexture _skyDisc;
+        private static int _skyDiscFrame = -1;
+        private static bool _skyDiscOn;
+        private static int _passSkyDisc = -2;
+        private static string _skyDiscState;
+
+        private static bool UpdateSkyDisc()
+        {
+            if (Time.frameCount == _skyDiscFrame) return _skyDiscOn;
+            _skyDiscFrame = Time.frameCount;
+            _skyDiscOn = BakeSkyDisc(out string state);
+            if (state != _skyDiscState)
+            {
+                _skyDiscState = state;
+                Plugin.MyLog.LogInfo($"[FogSix] Fog colour: {state}");
+            }
+            return _skyDiscOn;
+        }
+
+        private static bool BakeSkyDisc(out string state)
+        {
+            if (FogConfig.SkyColor == null || !FogConfig.SkyColor.Value) { state = "Tarkov's sky colours (Fog Color From Sky off)"; return false; }
+            if (_passSkyDisc == -2) _passSkyDisc = _mat.FindPass("SKY_DISC");
+            if (_passSkyDisc < 0) { state = "Tarkov's sky colours (the fog bundle has no SKY_DISC pass)"; return false; }
+            float skyFrame = Shader.GetGlobalVector("_CloudSixSkyParams").z;
+            if (skyFrame <= 0f || Time.frameCount - skyFrame > 2f
+                || Shader.GetGlobalTexture("_CloudSixSkyView") == null || Shader.GetGlobalTexture("_CloudSixTransLut") == null)
+            {
+                state = "Tarkov's sky colours (no CloudSix sky)";
+                return false;
+            }
+
+            if (_skyDisc == null)
+            {
+                _skyDisc = new RenderTexture(64, 64, 0, RenderTextureFormat.ARGBHalf)
+                {
+                    name = "FogSix Sky Disc",
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Bilinear,
+                };
+                _skyDisc.Create();
+            }
+
+            // its sky has weather haze but no clouds: grey it by the cloud cover (CloudSix's -1..1 -> 0..1)
+            float cloudiness = 0f;
+            WeatherController wc = WeatherController.Instance;
+            if (wc != null && wc.WeatherCurve != null)
+                cloudiness = Mathf.Clamp01((wc.WeatherCurve.Cloudiness + 1f) * 0.5f);
+            _mat.SetFloat("_FogSkyGrey", cloudiness * (FogConfig.OvercastGrey != null ? FogConfig.OvercastGrey.Value : 0.7f));
+            _mat.SetFloat("_FogSkyWarmth", FogConfig.SunColorWarmth != null ? FogConfig.SunColorWarmth.Value : 1f);
+            _mat.SetFloat("_FogSkyLutSun", FogConfig.AtmosphereSunColor == null || FogConfig.AtmosphereSunColor.Value ? 1f : 0f);
+            Graphics.Blit(null, _skyDisc, _mat, _passSkyDisc);
+            _mat.SetTexture("_FogSkyDisc", _skyDisc);
+            state = "CloudSix's sky";
+            return true;
         }
 
         // Double-precision 4x4 inverse (glMatrix cofactor scheme). Matrix4x4.inverse is float32; for a
@@ -246,6 +308,11 @@ namespace FogSix.Source
                     // Physical sun colour (matches the CloudSix clouds). SunDirection.y = sin(sun elevation).
                     float warmth = FogConfig.SunColorWarmth != null ? FogConfig.SunColorWarmth.Value : 1f;
                     sunColor = SunTransmittanceColor(sky.SunDirection.y, warmth);
+
+                    // CloudSix dims the night's light (1 = day); the TOD colours carry that already, this pure hue
+                    // doesn't. The global keeps its last value: without a WeatherController CloudSix isn't updating it.
+                    float nightLight = wc != null ? Shader.GetGlobalFloat("_CloudSixNightLight") : 0f;
+                    if (nightLight > 0f) sunGlow *= nightLight;
                 }
                 else
                 {
@@ -286,6 +353,7 @@ namespace FogSix.Source
             _mat.SetVector("_FogMoonDir", moonDir);
             _mat.SetFloat("_FogSunIntensity", sunGlow);
             _mat.SetFloat("_FogMoonIntensity", moonGlow);
+            _mat.SetFloat("_FogSkyOn", UpdateSkyDisc() ? 1f : 0f);   // after the sun uniforms: the bake reads them
             _mat.SetFloat("_FogDensity", density);
             _mat.SetFloat("_FogBaseHeight", baseHeight);
             _mat.SetFloat("_FogHeightFalloff", FogConfig.HeightFalloff.Value);

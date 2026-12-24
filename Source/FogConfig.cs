@@ -32,6 +32,8 @@ namespace FogSix.Source
         public static ConfigEntry<bool> AtmosphereSunColor;
         public static ConfigEntry<float> SunColorWarmth;
         public static ConfigEntry<float> BaseWarmth;
+        public static ConfigEntry<bool> SkyColor;
+        public static ConfigEntry<float> OvercastGrey;
         public static ConfigEntry<float> Anisotropy;
         public static ConfigEntry<float> WindSpeed;
 
@@ -170,7 +172,8 @@ namespace FogSix.Source
                     new AcceptableValueRange<float>(0f, 4f)));
             AtmosphereSunColor = config.Bind("Look", "Atmospheric Sun Color", true,
                 "Colour the sun's glow through the fog from a physically-based atmosphere (white sun reddened " +
-                "along the sun ray) instead of Tarkov's TOD colours — matches the sun on the CloudSix clouds. " +
+                "along the sun ray) instead of Tarkov's TOD colours — matches the sun on the CloudSix clouds " +
+                "(with 'Fog Color From Sky' and CloudSix's sky, taken from that same atmosphere). " +
                 "On = physical; off = the old TOD colour.");
             SunColorWarmth = config.Bind("Look", "Sun Color Warmth", 1f,
                 Adv("How red the fog's sun glow goes at sunrise/sunset. 1 = orange (default); lower = more " +
@@ -179,7 +182,18 @@ namespace FogSix.Source
             BaseWarmth = config.Bind("Look", "Base Warmth", 0.4f,
                 Adv("How much the base fog haze warms toward the sunset colour near the horizon (golden hour), " +
                     "so the distant fog doesn't read a clinical white while the sky and clouds go gold. " +
-                    "0 = flat neutral base; higher = warmer. Uses 'Sun Color Warmth' for how warm.",
+                    "0 = flat neutral base; higher = warmer. Uses 'Sun Color Warmth' for how warm. Only when the " +
+                    "fog isn't coloured from CloudSix's sky (that sky already has the warm horizon).",
+                    new AcceptableValueRange<float>(0f, 1f)));
+            SkyColor = config.Bind("Look", "Fog Color From Sky", true,
+                "Colour the fog from CloudSix's sky: in each direction the fog takes the colour of the low sky " +
+                "there (gold toward a low sun, blue away from it), so distant fog meets the sky at the horizon " +
+                "in the same colour, and the sun's colour comes from the same atmosphere. Needs CloudSix with " +
+                "its Custom Sky on; without it, or off, the fog uses Tarkov's sky colours.");
+            OvercastGrey = config.Bind("Look", "Overcast Grey", 0.7f,
+                Adv("How grey the fog colour from the sky goes under a full overcast. CloudSix's sky colours " +
+                    "have haze but no clouds in them, so a cloudy day would otherwise give blue fog. 0 = the " +
+                    "clear-sky colour in every weather. Only with 'Fog Color From Sky'.",
                     new AcceptableValueRange<float>(0f, 1f)));
             Anisotropy = config.Bind("Look", "Sun Glow Focus", 0.7f,
                 Adv("How tightly the glow concentrates toward the sun.",
@@ -265,10 +279,10 @@ namespace FogSix.Source
                 new ConfigDescription("Blurs the shadow shafts (PCF). Higher = softer, hazier shafts; 0 = razor " +
                     "sharp (every leaf visible). Real god rays are soft, so a little goes a long way.",
                     new AcceptableValueRange<float>(0f, 0.01f)));
-            ShaftDust = config.Bind("Sun Shadows", "Shaft Dust", 3f,
+            ShaftDust = config.Bind("Sun Shadows", "Shaft Dust", 1f,
                 new ConfigDescription("Dust motes drifting/glowing inside the sun shafts. 0 = off. Raise for a " +
                     "dustier, particle-filled beam.", new AcceptableValueRange<float>(0f, 3f)));
-            ShaftDustScale = config.Bind("Sun Shadows", "Dust Grain Size", 1.5f,
+            ShaftDustScale = config.Bind("Sun Shadows", "Dust Grain Size", 1f,
                 new ConfigDescription("Size of the dust specks. Higher = finer grain — but too fine flickers " +
                     "(the fog is only sampled every metre or so).", new AcceptableValueRange<float>(0.05f, 1.5f)));
             DustDistance = config.Bind("Sun Shadows", "Dust Distance", 40f,
@@ -297,7 +311,7 @@ namespace FogSix.Source
                     "of the ray covered), RED where the game's pixel mask marks interior, BLUE where the " +
                     "surface is under the map's rain cover. Red-ONLY rooms have no volumetric signal at all " +
                     "(pixel fallback). Needs Interior Fog Thinning on. Turn off after checking."));
-            RainCoverReduction = config.Bind("Interiors", "Rain-Cover Reduction", 0.4f,
+            RainCoverReduction = config.Bind("Interiors", "Rain-Cover Reduction", 0.8f,
                 new ConfigDescription("Thin the fog wherever the map's RAIN can't reach, sampled from the " +
                     "game's own rain-occlusion depth map (the WeatherObstacle mesh). Catches interiors that " +
                     "have no shelter volume — if rain can't get into a building, its fog thins. Note it " +
@@ -309,7 +323,7 @@ namespace FogSix.Source
             RainCoverBias = config.Bind("Interiors", "Rain-Cover Bias", 1f,
                 Adv("Metres below the rain-cover surface over which the shelter fades in. Small = crisp under " +
                     "roof edges; larger = softer.", new AcceptableValueRange<float>(0.1f, 5f)));
-            InteriorMaxClearDistance = config.Bind("Interiors", "Interior Max Clear Distance", 5f,
+            InteriorMaxClearDistance = config.Bind("Interiors", "Interior Max Clear Distance", 20f,
                 new ConfigDescription("FALLBACK-model reach (interiors with no shelter volume): only clear the " +
                     "fog on interior surfaces within this distance (m) of you. Lower = tighter (fewer stray " +
                     "clears from outside a window), but a big fallback room may keep fog on its far wall.",

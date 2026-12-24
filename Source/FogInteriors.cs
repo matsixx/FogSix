@@ -22,6 +22,9 @@ namespace FogSix.Source
     //     front of it (and shows clear air behind the glass), another building through a window keeps the
     //     fog between you and it. None of that is expressible in the per-pixel model below.
     //
+    //     The boxes have flat tops: under a pitched or arched roof the space above the box counts too, up to the
+    //     game's rain map, whose planes follow the roofs (froxel fog only).
+    //
     //  2. STENCIL PIXELS (fallback): IndoorTriggers don't cover every interior, so pixels whose END surface
     //     the game's per-pixel interior mask (_StencilShadow) marks as interior — and which no volume
     //     already handled — keep the old model: clear if the surface is within Interior Max Clear Distance.
@@ -31,7 +34,11 @@ namespace FogSix.Source
         private const int MAXVOL = 16;    // must match FOG_MAX_VOLS in the shader
         private const float RANGE = 200f; // ignore shelter volumes farther than this (fog hides them anyway)
 
+        // Live A/B: false = the boxes end at their flat tops.
+        public static bool reachUpToRoof = true;
+
         private static readonly Matrix4x4[] _w2l = new Matrix4x4[MAXVOL];
+        private static readonly Vector4[] _up = new Vector4[MAXVOL];   // 1 m up in the box's space, on its upright axis only
         private static readonly IndoorTrigger[] _best = new IndoorTrigger[MAXVOL];
         private static readonly float[] _bestD = new float[MAXVOL];
         private static readonly List<IndoorTrigger> _triggers = new List<IndoorTrigger>();
@@ -79,6 +86,8 @@ namespace FogSix.Source
 
             mat.SetInt("_FogVolCount", SelectVolumes(cam));
             mat.SetMatrixArray("_FogVolW2L", _w2l);
+            mat.SetVectorArray("_FogVolUp", _up);
+            mat.SetFloat("_FogRainMapOn", reachUpToRoof && DepthPhotograper.Instance != null ? 1f : 0f);
             mat.SetFloat("_FogVolPad", FogConfig.InteriorVolumePadding.Value);
             mat.SetFloat("_FogVolDebug", FogConfig.InteriorVolumeDebug.Value ? 1f : 0f);
 
@@ -114,8 +123,28 @@ namespace FogSix.Source
                 }
             }
             for (int i = 0; i < count; i++)
+            {
                 _w2l[i] = _best[i].transform.worldToLocalMatrix;
+                _up[i] = UprightAxis(_w2l[i]);
+            }
             return count;
+        }
+
+        private static Vector4 UprightAxis(Matrix4x4 worldToBox)
+        {
+            Vector3 up = worldToBox.MultiplyVector(Vector3.up);
+            // the axis most along world up, whatever the box's size along each (its space is scaled)
+            float best = -1f;
+            int axis = 1;
+            for (int i = 0; i < 3; i++)
+            {
+                Vector3 row = worldToBox.GetRow(i);
+                float upright = Mathf.Abs(row.y) / Mathf.Max(row.magnitude, 1e-6f);
+                if (upright > best) { best = upright; axis = i; }
+            }
+            Vector4 result = Vector4.zero;
+            result[axis] = up[axis];
+            return result;
         }
     }
 }

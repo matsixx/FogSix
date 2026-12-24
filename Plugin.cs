@@ -16,7 +16,7 @@ using UnityEngine.SceneManagement;
 
 namespace FogSix
 {
-    [BepInPlugin("com.matsix.fogsix", "FogSix", "1.0.2")]
+    [BepInPlugin("com.matsix.fogsix", "FogSix", "1.0.3")]
     public class Plugin : BaseUnityPlugin
     {
         public static ManualLogSource MyLog;
