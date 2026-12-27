@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- SPT 4.1 -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <DefineConstants>$(DefineConstants);SPT41</DefineConstants>
+    <!-- Marks the assembly SkipVerification: Mono then lets it read the game's private members through the publicized reference. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <OutputPath>..\bin\$(Configuration)\SPT41\</OutputPath>
+    <GameFolder>F:\SPT4.1</GameFolder>
+  </PropertyGroup>
+
+  <!-- References resolve from libs/ (copied from the game's Managed folder and BepInEx, see the README). -->
+  <ItemGroup>
+    <Reference Include="..\libs\0Harmony.dll" Private="false" />
+    <Reference Include="..\libs\spt-reflection.dll" Private="false" />
+    <Reference Include="..\libs\Assembly-CSharp.dll" Private="false" />
+    <Reference Include="..\libs\BepInEx.dll" Private="false" />
+    <Reference Include="..\libs\Comfort.dll" Private="false" />
+    <Reference Include="..\libs\Comfort.Unity.dll" Private="false" />
+    <Reference Include="..\libs\UnityEngine.dll" Private="false" />
+    <Reference Include="..\libs\UnityEngine.CoreModule.dll" Private="false" />
+    <Reference Include="..\libs\UnityEngine.AssetBundleModule.dll" Private="false" />
+  </ItemGroup>
+
+  <!-- The shader bundle goes to plugins\FogSix\Assets\volfog, the same file in 4.1 and 5.0. -->
+  <Target Name="DeployToGame" AfterTargets="Build" Condition="'$(DeployMod)' == 'true' And Exists('$(GameFolder)\BepInEx\plugins\FogSix')">
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(GameFolder)\BepInEx\plugins\FogSix" />
+    <Message Importance="high" Text="==&gt; FogSix.dll deployed to $(GameFolder)\BepInEx\plugins\FogSix" />
+  </Target>
+
+</Project>

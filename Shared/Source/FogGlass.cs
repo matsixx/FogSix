@@ -35,8 +35,8 @@ namespace FogSix.Source
             if (shaders == null) return;
             foreach (Shader s in shaders)
             {
-                if (s == null || !s.name.StartsWith(OurPrefix)) continue;
-                _ours[s.name.Substring(OurPrefix.Length)] = s;
+                if (s == null || !EngineCalls.NameOf(s).StartsWith(OurPrefix)) continue;
+                _ours[EngineCalls.NameOf(s).Substring(OurPrefix.Length)] = s;
             }
             if (_ours.Count > 0)
                 Plugin.MyLog.LogInfo("[FogSix] Glass ports in bundle: " + string.Join(", ", _ours.Keys));
@@ -54,16 +54,17 @@ namespace FogSix.Source
             {
                 Material m = mats[i];
                 if (m == null || m.shader == null) continue;
-                string name = m.shader.name;
+                string name = EngineCalls.NameOf(m.shader);
                 if (!name.StartsWith(GamePrefix)) continue;
                 if (!_ours.TryGetValue(name.Substring(GamePrefix.Length), out Shader port)) continue;
                 int queue = m.renderQueue;   // the swap resets the queue to the shader's default
                 Shader previous = m.shader;
+                EngineCalls.Hold(previous);   // maybe no material uses it any more, RestoreAll needs it
                 m.shader = port;
                 m.renderQueue = queue;
                 // A variant-stripped bundle shader has no native property data in the player (the POMSix
                 // lesson): revert and stop, so a bad bundle fails safe to the game's glass.
-                if (!m.HasProperty(Canary))
+                if (!EngineCalls.HasProperty(m, Canary))
                 {
                     m.shader = previous;
                     m.renderQueue = queue;
@@ -84,10 +85,10 @@ namespace FogSix.Source
         {
             if (_orig.Count == 0) return;
             int n = 0;
-            foreach (Material m in Resources.FindObjectsOfTypeAll<Material>())
+            foreach (Material m in EngineCalls.FindAll<Material>())
             {
                 if (m == null || m.shader == null || !_orig.TryGetValue(m.GetInstanceID(), out Shader orig) || orig == null) continue;
-                if (!m.shader.name.StartsWith(OurPrefix)) continue;
+                if (!EngineCalls.NameOf(m.shader).StartsWith(OurPrefix)) continue;
                 int queue = m.renderQueue;
                 m.shader = orig;
                 m.renderQueue = queue;
@@ -100,14 +101,14 @@ namespace FogSix.Source
         // Config toggle: re-run over the live materials.
         public static void OnToggle()
         {
-            if (FogConfig.VolumetricGlass.Value) Apply(Resources.FindObjectsOfTypeAll<Material>());
+            if (FogConfig.VolumetricGlass.Value) Apply(EngineCalls.FindAll<Material>());
             else RestoreAll();
         }
 
         // Which transparent shaders this map actually uses, once per scene — tells us what else needs a port.
         private static void LogHistogram(Material[] mats)
         {
-            int scene = UnityEngine.SceneManagement.SceneManager.GetActiveScene().handle;
+            int scene = GameScenes.GetActiveScene().handle;
             if (scene == _histogramScene) return;
             _histogramScene = scene;
             var counts = new Dictionary<string, int>();
@@ -115,8 +116,8 @@ namespace FogSix.Source
             {
                 Material m = mats[i];
                 if (m == null || m.shader == null || m.renderQueue < 2500) continue;
-                counts.TryGetValue(m.shader.name, out int c);
-                counts[m.shader.name] = c + 1;
+                counts.TryGetValue(EngineCalls.NameOf(m.shader), out int c);
+                counts[EngineCalls.NameOf(m.shader)] = c + 1;
             }
             var list = new List<KeyValuePair<string, int>>(counts);
             list.Sort((a, b) => b.Value.CompareTo(a.Value));
@@ -141,15 +142,15 @@ namespace FogSix.Source
         // volume + the same distance/interior parameters the opaque apply pass uses. Published whatever
         // Volumetric Glass says (that setting swaps the port onto the game's windows; TraceSix's glass reads the
         // volume too). `integ` null = the volume isn't available this render (per-slice froxels): see Off.
-        public static void Publish(Material mat, RenderTexture integ)
+        public static void Publish(FogMaterial mat, RenderTexture integ)
         {
             if (integ == null) { Off(); return; }
-            Shader.SetGlobalFloat(IdOn, 1f);
-            Shader.SetGlobalTexture("_FogSixIntegVol", integ);
-            Shader.SetGlobalVector("_FogSixGlassParams", new Vector4(
+            EngineCalls.Publish(IdOn, 1f);
+            EngineCalls.Publish("_FogSixIntegVol", integ);
+            EngineCalls.Publish("_FogSixGlassParams", new Vector4(
                 mat.GetFloat("_FogStartDist"), mat.GetFloat("_FogMaxDist"),
                 mat.GetFloat("_FogInteriorOn"), mat.GetFloat("_FogInteriorReduction")));
-            Shader.SetGlobalVector("_FogSixGlassParams2", new Vector4(
+            EngineCalls.Publish("_FogSixGlassParams2", new Vector4(
                 mat.GetFloat("_FogInteriorMaxDist"), mat.GetFloat("_FogInteriorInsideness"),
                 mat.GetFloat("_FogInteriorSoftness"), mat.GetFloat("_FogInteriorChannel")));
         }

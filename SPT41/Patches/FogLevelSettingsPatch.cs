@@ -7,7 +7,6 @@
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
 using HarmonyLib;
-using SPT.Reflection.Patching;
 using System.Reflection;
 using FogSix.Source;
 

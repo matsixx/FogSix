@@ -29,11 +29,11 @@ this server side mod that's included. I would recommend using the mod though bec
 
 ## Requirements
 
-- SPT 4.0 or 4.1.
+- SPT 4.0, 4.1 or 5.0. SPT 5.0 has its own download.
 
 ## Install
 
-1. Extract the release into your SPT folder. You should end up with:
+1. Extract the release for your SPT version into your SPT folder. You should end up with:
    ```
    BepInEx/plugins/FogSix/FogSix.dll
    BepInEx/plugins/FogSix/Assets/volfog
@@ -81,10 +81,16 @@ The fog volume is small, so the cost is mostly fixed. If you need frames back:
 ## Building from source
 
 ```sh
-dotnet build FogSix.csproj -c Release
+dotnet build FogSix.sln -c Release
 ```
 
-The project references the game's DLLs from a local `libs/` folder that isn't in the repository. Copy these
+This builds both versions: `bin/Release/SPT41/FogSix.dll` and `bin/Release/SPT50/FogSix.dll`. `Shared` holds the code both use,
+`SPT41` and `SPT50` what differs. Nothing is copied into a game unless you add `-p:DeployMod=true`.
+
+The SPT 5.0 project reads its references from the SPT 5.0 folder set as `GameFolder` in `SPT50/FogSix.SPT50.csproj`. Start
+that game once first.
+
+The SPT 4.1 project references the game's DLLs from a local `libs/` folder that isn't in the repository. Copy these
 into it from your SPT install:
 
 - From `EscapeFromTarkov_Data/Managed`: `Assembly-CSharp.dll`, `Comfort.dll`, `Comfort.Unity.dll`, `UnityEngine.dll`, `UnityEngine.CoreModule.dll`, `UnityEngine.AssetBundleModule.dll`

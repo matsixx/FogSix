@@ -77,7 +77,7 @@ namespace FogSix.Source
             Object.Destroy(rt);   // Release alone frees the GPU memory but leaks the RenderTexture object
         }
 
-        public static void Render(Material mat, Camera cam, Camera.MonoOrStereoscopicEye eye, Matrix4x4 vp,
+        public static void Render(FogMaterial mat, Camera cam, Camera.MonoOrStereoscopicEye eye, Matrix4x4 vp,
             Vector3 camPos, RenderTexture source, RenderTexture destination)
         {
             int w, h;
@@ -111,7 +111,7 @@ namespace FogSix.Source
             {
                 for (int s = 0; s < slices; s++)
                 {
-                    mat.SetFloat(SliceId, s);
+                    EngineCalls.SetPerDraw(mat, SliceId, s);
                     Graphics.SetRenderTarget(v.write, 0, CubemapFace.Unknown, s);
                     Graphics.Blit(null, mat, PassFroxel);
                 }
@@ -127,9 +127,9 @@ namespace FogSix.Source
             // of this volume — zero assembly dependency, the CloudSix sky-map pattern). The stamp carries
             // freshness (frameCount) and the V-flip convention so consumers can gate and sample correctly.
             // Always the SCATTERING volume (eye-aligned, per metre) — the integral is internal.
-            Shader.SetGlobalTexture("_FogSixScatterVol", v.read);
-            Shader.SetGlobalVector("_FogSixVolParams", new Vector4(Near, far, slices, 1f / Mathf.Log(far / Near)));
-            Shader.SetGlobalVector("_FogSixVolStamp", new Vector4(Time.frameCount, flipSliceV ? 1f : 0f, 0f, 0f));
+            EngineCalls.Publish("_FogSixScatterVol", v.read);
+            EngineCalls.Publish("_FogSixVolParams", new Vector4(Near, far, slices, 1f / Mathf.Log(far / Near)));
+            EngineCalls.Publish("_FogSixVolStamp", new Vector4(Time.frameCount, flipSliceV ? 1f : 0f, 0f, 0f));
             if (layered)
             {
                 BlitLayered(mat, v.integ, slices, FogLayered.PassInteg);   // reads _FogScatterVol = v.read
@@ -146,7 +146,7 @@ namespace FogSix.Source
             }
         }
 
-        private static void RenderSurface(Material mat, int w, int h)
+        private static void RenderSurface(FogMaterial mat, int w, int h)
         {
             int pass = stopAtSurfaces ? mat.FindPass("FROXEL_SURFACE") : -1;   // -1: a bundle from before the pass
             mat.SetFloat(SurfaceOnId, pass >= 0 ? 1f : 0f);
@@ -161,6 +161,7 @@ namespace FogSix.Source
                     filterMode = FilterMode.Point,
                     wrapMode = TextureWrapMode.Clamp,
                 };
+                EngineCalls.Prepare(_surface);
                 _surface.Create();
             }
             mat.SetVector(GridId, new Vector4(1f / w, 1f / h, w, h));
@@ -168,12 +169,12 @@ namespace FogSix.Source
             mat.SetTexture(SurfaceId, _surface);
         }
 
-        private static void BlitLayered(Material mat, RenderTexture target, int slices, int pass)
+        private static void BlitLayered(FogMaterial mat, RenderTexture target, int slices, int pass)
         {
             Graphics.SetRenderTarget(target, 0, CubemapFace.Unknown, -1);   // all slices
             for (int b = 0; b < slices; b += FogLayered.Batch)
             {
-                mat.SetFloat(SliceBaseId, b);
+                EngineCalls.SetPerDraw(mat, SliceBaseId, b);
                 Graphics.Blit(null, mat, pass);
             }
         }
@@ -236,6 +237,7 @@ namespace FogSix.Source
                 filterMode = FilterMode.Bilinear,   // = trilinear across the volume
                 wrapMode = TextureWrapMode.Clamp,
             };
+            EngineCalls.Prepare(rt);
             rt.Create();
             return rt;
         }

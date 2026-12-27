@@ -6,7 +6,6 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
-using EFT.EnvironmentEffect;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -29,7 +28,7 @@ namespace FogSix.Source
     //     the game's per-pixel interior mask (_StencilShadow) marks as interior — and which no volume
     //     already handled — keep the old model: clear if the surface is within Interior Max Clear Distance.
     //     Same tradeoffs as before, now confined to the trigger-coverage gaps.
-    internal static class FogInteriors
+    internal static partial class FogInteriors
     {
         private const int MAXVOL = 16;    // must match FOG_MAX_VOLS in the shader
         private const float RANGE = 200f; // ignore shelter volumes farther than this (fog hides them anyway)
@@ -39,9 +38,9 @@ namespace FogSix.Source
 
         private static readonly Matrix4x4[] _w2l = new Matrix4x4[MAXVOL];
         private static readonly Vector4[] _up = new Vector4[MAXVOL];   // 1 m up in the box's space, on its upright axis only
-        private static readonly IndoorTrigger[] _best = new IndoorTrigger[MAXVOL];
+        private static readonly IndoorBox[] _best = new IndoorBox[MAXVOL];
         private static readonly float[] _bestD = new float[MAXVOL];
-        private static readonly List<IndoorTrigger> _triggers = new List<IndoorTrigger>();
+        private static readonly List<IndoorBox> _triggers = new List<IndoorBox>();
         private static bool _scanned;
 
         // One-time bootstrap at raid load (Plugin's load scan) — the triggers are static scene objects.
@@ -49,7 +48,7 @@ namespace FogSix.Source
         {
             _scanned = true;
             _triggers.Clear();
-            foreach (IndoorTrigger t in Object.FindObjectsOfType<IndoorTrigger>())
+            foreach (IndoorBox t in EngineCalls.FindIndoorBoxes())
             {
                 if (t == null) continue;
                 if (t.Bounds.size.magnitude < Mathf.Epsilon) t.Reinit(); // bounds not built until its Awake
@@ -59,7 +58,7 @@ namespace FogSix.Source
 
         private static int _frame = -1;
 
-        public static void Update(Material mat, Camera cam)
+        public static void Update(FogMaterial mat, Camera cam)
         {
             // Once per frame: the volumes are world-space and the material is shared, so the second VR eye
             // and the scope camera reuse the first render's upload instead of re-walking every trigger.
@@ -87,14 +86,14 @@ namespace FogSix.Source
             mat.SetInt("_FogVolCount", SelectVolumes(cam));
             mat.SetMatrixArray("_FogVolW2L", _w2l);
             mat.SetVectorArray("_FogVolUp", _up);
-            mat.SetFloat("_FogRainMapOn", reachUpToRoof && DepthPhotograper.Instance != null ? 1f : 0f);
+            mat.SetFloat("_FogRainMapOn", reachUpToRoof && RainMap.Instance != null ? 1f : 0f);
             mat.SetFloat("_FogVolPad", FogConfig.InteriorVolumePadding.Value);
             mat.SetFloat("_FogVolDebug", FogConfig.InteriorVolumeDebug.Value ? 1f : 0f);
 
             // Rain-cover shelter: sample the game's rain-occlusion depth map in the march. Only when the map
-            // was actually photographed this raid (DepthPhotograper binds the global _WeatherDepthMap once at
+            // was actually photographed this raid (the game binds the global _WeatherDepthMap once at
             // load) — an unbound global samples garbage, so gate hard when it's absent.
-            float coverRed = (DepthPhotograper.Instance != null) ? FogConfig.RainCoverReduction.Value : 0f;
+            float coverRed = (RainMap.Instance != null) ? FogConfig.RainCoverReduction.Value : 0f;
             mat.SetFloat("_FogCoverReduction", coverRed);
             mat.SetFloat("_FogCoverFlip", FogConfig.RainCoverFlip.Value ? 1f : 0f);
             mat.SetFloat("_FogCoverBias", FogConfig.RainCoverBias.Value);
@@ -108,7 +107,7 @@ namespace FogSix.Source
 
             Vector3 camPos = cam.transform.position;
             int count = 0;
-            foreach (IndoorTrigger t in _triggers)
+            foreach (IndoorBox t in _triggers)
             {
                 if (t == null) continue; // destroyed (scene tear-down)
                 float d2 = t.Bounds.SqrDistance(camPos);

@@ -29,7 +29,7 @@ namespace FogSix.Source
     //    switching off responds the same frame. A far lamp switching on can lag up to a cycle.
     // View-frustum culling of the pick was tried (2026-09-15) and REJECTED in-game: lights vanished that
     // should have shown. The "Max Lights" slider is the lever instead.
-    internal static class FogLights
+    internal static partial class FogLights
     {
         internal const int MAX = 32;                 // array capacity — must match FOG_MAX_LIGHTS in the shader
         private const int HOT_CAP = 64;              // capacity of the live-checked static set
@@ -91,7 +91,7 @@ namespace FogSix.Source
         public static void Rescan()
         {
             _scanned = true;
-            foreach (Light l in Object.FindObjectsOfType<Light>())
+            foreach (Light l in EngineCalls.FindInScenes<Light>())
                 Register(l, false);
         }
 
@@ -101,7 +101,7 @@ namespace FogSix.Source
         {
             if (weaponRoot == null) return;
             _found.Clear();
-            weaponRoot.GetComponentsInChildren(true, _found);
+            EngineCalls.Under(weaponRoot, true, _found);
             foreach (Light l in _found)
             {
                 if (l != null && _known.TryGetValue(l, out Tracked t)) MakeDynamic(t);   // caught by a load scan
@@ -140,7 +140,7 @@ namespace FogSix.Source
             t.enabled = l.isActiveAndEnabled;
         }
 
-        public static void Update(Material mat, Camera cam)
+        public static void Update(FogMaterial mat, Camera cam)
         {
             if (!FogConfig.LocalLights.Value)
             {

@@ -54,7 +54,7 @@ namespace FogSix.Source
                             float px = x * inv;
                             byte r = (byte)(Mathf.Clamp01(Fbm(px, py, pz, 3, 0x1B873593u)) * 255f + 0.5f);
                             byte g = (byte)(Mathf.Clamp01(Mist(px, py, pz, mistDetail)) * 255f + 0.5f);
-                            pixels[yOff + x] = new Color32(r, g, 0, 255);
+                            pixels[yOff + x] = EngineCalls.Pixel(r, g);
                         }
                     }
                 });
@@ -65,7 +65,8 @@ namespace FogSix.Source
                         filterMode = FilterMode.Trilinear,
                         name = "FogSixNoise3D",
                     };
-                Tex.SetPixels32(pixels);
+                EngineCalls.Hold(Tex);
+                EngineCalls.SetPixels(Tex, pixels);
                 Tex.Apply(updateMipmaps: true);
                 _bakedMistDetail = mistDetail;
                 Plugin.MyLog.LogInfo($"[FogSix] baked {Size}^3 noise texture in {sw.ElapsedMilliseconds} ms (mist detail {mistDetail:0.00})");

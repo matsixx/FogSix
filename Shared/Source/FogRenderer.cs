@@ -6,22 +6,18 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
-using BepInEx;
-using EFT.Weather;
-using System;
 using System.Collections.Generic;
-using System.IO;
 using UnityEngine;
 
 namespace FogSix.Source
 {
-    // Renders the volumetric fog: loads the shader bundle, reads the live weather/sky values off TOD, and
-    // does a single full-screen raymarch blit. Handles BOTH flatscreen (mono) and VR (per-eye), so this is
-    // the single fog implementation — SPT-VR defers to it instead of carrying its own copy.
-    internal static class FogRenderer
+    // Renders the volumetric fog: turns the live weather/sky values into the fog's and draws its passes.
+    // Handles BOTH flatscreen (mono) and VR (per-eye), so this is the single fog implementation — SPT-VR
+    // defers to it instead of carrying its own copy. The shader bundle and the map's ground level are in the
+    // FogRenderer.Game.cs of each SPT version.
+    internal static partial class FogRenderer
     {
-        private static Material _mat;
-        private static bool _triedLoad;
+        private static FogMaterial _mat;
 
         private static float _lastLog;   // throttle for the debug log
         private static float _lastMistLog;
@@ -81,9 +77,9 @@ namespace FogSix.Source
             if (FogConfig.SkyColor == null || !FogConfig.SkyColor.Value) { state = "Tarkov's sky colours (Fog Color From Sky off)"; return false; }
             if (_passSkyDisc == -2) _passSkyDisc = _mat.FindPass("SKY_DISC");
             if (_passSkyDisc < 0) { state = "Tarkov's sky colours (the fog bundle has no SKY_DISC pass)"; return false; }
-            float skyFrame = Shader.GetGlobalVector("_CloudSixSkyParams").z;
+            float skyFrame = EngineCalls.GetGlobalVector("_CloudSixSkyParams").z;
             if (skyFrame <= 0f || Time.frameCount - skyFrame > 2f
-                || Shader.GetGlobalTexture("_CloudSixSkyView") == null || Shader.GetGlobalTexture("_CloudSixTransLut") == null)
+                || EngineCalls.GetGlobalTexture("_CloudSixSkyView") == null || EngineCalls.GetGlobalTexture("_CloudSixTransLut") == null)
             {
                 state = "Tarkov's sky colours (no CloudSix sky)";
                 return false;
@@ -97,12 +93,13 @@ namespace FogSix.Source
                     wrapMode = TextureWrapMode.Clamp,
                     filterMode = FilterMode.Bilinear,
                 };
+                EngineCalls.Prepare(_skyDisc);
                 _skyDisc.Create();
             }
 
             // its sky has weather haze but no clouds: grey it by the cloud cover (CloudSix's -1..1 -> 0..1)
             float cloudiness = 0f;
-            WeatherController wc = WeatherController.Instance;
+            GameWeather wc = GameWeather.Instance;
             if (wc != null && wc.WeatherCurve != null)
                 cloudiness = Mathf.Clamp01((wc.WeatherCurve.Cloudiness + 1f) * 0.5f);
             _mat.SetFloat("_FogSkyGrey", cloudiness * (FogConfig.OvercastGrey != null ? FogConfig.OvercastGrey.Value : 0.7f));
@@ -170,7 +167,7 @@ namespace FogSix.Source
         private static float _lastStatLog;
 
         // Returns false when it drew our fog (skip vanilla), true to let vanilla TOD scattering run.
-        public static bool Render(TOD_Scattering scattering, RenderTexture source, RenderTexture destination)
+        public static bool Render(GameScattering scattering, RenderTexture source, RenderTexture destination)
         {
             long t0 = System.Diagnostics.Stopwatch.GetTimestamp();
             bool result = RenderImpl(scattering, source, destination);
@@ -197,21 +194,21 @@ namespace FogSix.Source
             return result;
         }
 
-        private static bool RenderImpl(TOD_Scattering scattering, RenderTexture source, RenderTexture destination)
+        private static bool RenderImpl(GameScattering scattering, RenderTexture source, RenderTexture destination)
         {
             if (_mat == null) LoadShader();
             if (_mat == null) { FogGlass.GameFog(); return true; }   // bundle missing -> fall back to vanilla fog
 
-            Camera cam = scattering.GetComponent<Camera>();
+            Camera cam = EngineCalls.CameraOf(scattering);
             if (cam == null) { FogGlass.GameFog(); return true; }
 
             // Density is driven by the WEATHER fog value (WeatherCurve.Fog) — the same value SAIN/EFT read to
             // cut bot vision in fog. So fog only shows up when the weather is genuinely foggy, i.e. exactly
             // when the AI is already half-blind: fair both ways, never the player squinting while bots see
-            // clear. (TOD_Scattering.GlobalDensity is unusable here — MBOIT is off in this build so the
+            // clear. (4.1: TOD_Scattering.GlobalDensity is unusable here — MBOIT is off in this build so the
             // weather never drives it; it sits pinned at a static default.)
             float weatherFog = 0f;
-            WeatherController wc = WeatherController.Instance;
+            GameWeather wc = GameWeather.Instance;
             if (wc != null && wc.WeatherCurve != null)
                 weatherFog = wc.WeatherCurve.Fog;
             // WeatherCurve.Fog is on a TINY scale — SAIN's FogModifier clamps it to 0.018 as "full fog" (its
@@ -235,7 +232,7 @@ namespace FogSix.Source
             {
                 DriveTransparentFog(scattering, cam, 0f); // glass clears with the weather too
                 FogGlass.Off();                           // no volume this render: the glass clears too
-                Graphics.Blit(source, destination);
+                EngineCalls.PassThrough(source, destination);
                 return false;
             }
 
@@ -244,7 +241,7 @@ namespace FogSix.Source
             // Per-eye view/projection (mono in flatscreen, each eye in VR — the hook fires once per eye in
             // multipass). VR eye projections are off-axis, so they MUST come from GetStereoProjectionMatrix,
             // not the mono cam matrices, or the fog mis-reconstructs and the horizon splits between eyes.
-            Camera.MonoOrStereoscopicEye eye = (Camera.current != null) ? Camera.current.stereoActiveEye : cam.stereoActiveEye;
+            Camera.MonoOrStereoscopicEye eye = (EngineCalls.DrawingCamera() != null) ? EngineCalls.DrawingCamera().stereoActiveEye : cam.stereoActiveEye;
             Matrix4x4 view, proj;
             if (eye == Camera.MonoOrStereoscopicEye.Mono)
             {
@@ -263,7 +260,7 @@ namespace FogSix.Source
             Vector3 camPos = view.inverse.MultiplyPoint3x4(Vector3.zero);
 
             // Fog floor: where density is full, thinning ABOVE it. Two anchors:
-            //  - Ground Fog: WORLD-anchored at the map's ground (LevelSettings.ZeroLevel) + offset, so the fog
+            //  - Ground Fog: WORLD-anchored at the map's ground (LevelValues) + offset, so the fog
             //    pools in valleys/trees and you can climb above it (true vertical parallax).
             //  - else: CAMERA-anchored (follows your head) so the fog is always around you at any altitude.
             float baseHeight;
@@ -280,7 +277,7 @@ namespace FogSix.Source
             Color fogColor = Color.gray, sunColor = Color.white, moonColor = Color.white;
             Vector3 sunDir = Vector3.up, moonDir = Vector3.down;
             float sunGlow = 0f, moonGlow = 0f;
-            TOD_Sky sky = scattering.Sky;
+            GameSky sky = scattering.Sky;
             if (sky != null)
             {
                 float sunHeight = sky.LocalSunDirection.y;
@@ -299,6 +296,7 @@ namespace FogSix.Source
                 float moonT = Mathf.Clamp01(Mathf.InverseLerp(0f, -0.15f, sunHeight));
                 moonT *= moonT;
                 moonGlow = moonT * FogConfig.MoonGlow.Value;
+                EngineCalls.FadeMoonGlow(sky, ref moonGlow);
 
                 // Sun colour warms toward the sky tone near the horizon (CloudSix's _SunColor); the moon glow
                 // uses the moon's own light colour so it reads cool/distinct, not a warm sun tint.
@@ -311,7 +309,7 @@ namespace FogSix.Source
 
                     // CloudSix dims the night's light (1 = day); the TOD colours carry that already, this pure hue
                     // doesn't. The global keeps its last value: without a WeatherController CloudSix isn't updating it.
-                    float nightLight = wc != null ? Shader.GetGlobalFloat("_CloudSixNightLight") : 0f;
+                    float nightLight = wc != null ? EngineCalls.GetGlobalFloat("_CloudSixNightLight") : 0f;
                     if (nightLight > 0f) sunGlow *= nightLight;
                 }
                 else
@@ -415,8 +413,8 @@ namespace FogSix.Source
             _mat.SetFloat("_FogShadowSoftness", FogConfig.SunShadowSoftness.Value);
             // TraceSix (Ray Tracing on) takes the map out of the game's sun shadow map and traces one for the shafts over this
             // reach instead (_TraceSixSunMap*, read by the shader); said each frame, so it stops when the fog does
-            Shader.SetGlobalFloat("_FogSixShadowReach", shadowOn ? FogConfig.SunShadowDistance.Value : 0f);
-            Shader.SetGlobalFloat("_FogSixShadowFrame", Time.frameCount);
+            EngineCalls.SetGlobalFloat("_FogSixShadowReach", shadowOn ? FogConfig.SunShadowDistance.Value : 0f);
+            EngineCalls.SetGlobalFloat("_FogSixShadowFrame", Time.frameCount);
             _mat.SetFloat("_FogDustAmount", FogConfig.ShaftDust.Value);
             _mat.SetFloat("_FogDustScale", FogConfig.ShaftDustScale.Value);
             _mat.SetFloat("_FogDustFadeDist", Mathf.Max(1f, FogConfig.DustDistance.Value));
@@ -432,6 +430,7 @@ namespace FogSix.Source
             // per-eye history — low step counts accumulate into high-step quality, and the dust/wisp
             // point-sample walk-reroll stops strobing. 0 = the classic paths, bit-identical to before.
             bool debugView = FogConfig.InteriorDebug.Value || FogConfig.InteriorVolumeDebug.Value;
+            EngineCalls.TakePicture(source);
 
             // Froxel mode (the Frostbite architecture, see FogFroxels): all uniforms above (colours, glow,
             // lights, shadows, interiors, noise) feed the froxel passes too — the paths only differ in WHO
@@ -459,17 +458,17 @@ namespace FogSix.Source
             if (smoothing > 0.001f)
             {
                 // March into a full-res fog buffer (in-scatter, transmittance)...
-                RenderTexture fogFull = RenderTexture.GetTemporary(source.width, source.height, 0, RenderTextureFormat.ARGBHalf);
+                RenderTexture fogFull = EngineCalls.TakeTarget(source.width, source.height);
                 fogFull.filterMode = FilterMode.Bilinear;
                 if (FogConfig.HalfResMarch.Value)
                 {
                     int hw = Mathf.Max(1, source.width / 2), hh = Mathf.Max(1, source.height / 2);
-                    RenderTexture halfRT = RenderTexture.GetTemporary(hw, hh, 0, RenderTextureFormat.ARGBHalf);
+                    RenderTexture halfRT = EngineCalls.TakeTarget(hw, hh);
                     halfRT.filterMode = FilterMode.Bilinear;
                     Graphics.Blit(source, halfRT, _mat, 2);      // the march
                     _mat.SetTexture("_FogHalfTex", halfRT);
                     Graphics.Blit(source, fogFull, _mat, 4);     // upsample only (no composite)
-                    RenderTexture.ReleaseTemporary(halfRT);
+                    EngineCalls.GiveBack(halfRT);
                 }
                 else
                 {
@@ -497,17 +496,17 @@ namespace FogSix.Source
                 // ...and composite the resolved fog over the scene.
                 _mat.SetTexture("_FogResolvedTex", h.read);
                 Graphics.Blit(source, destination, _mat, 6);
-                RenderTexture.ReleaseTemporary(fogFull);
+                EngineCalls.GiveBack(fogFull);
             }
             else if (FogConfig.HalfResMarch.Value && !debugView)
             {
                 int hw = Mathf.Max(1, source.width / 2), hh = Mathf.Max(1, source.height / 2);
-                RenderTexture halfRT = RenderTexture.GetTemporary(hw, hh, 0, RenderTextureFormat.ARGBHalf);
+                RenderTexture halfRT = EngineCalls.TakeTarget(hw, hh);
                 halfRT.filterMode = FilterMode.Bilinear;
                 Graphics.Blit(source, halfRT, _mat, 2);        // the march
                 _mat.SetTexture("_FogHalfTex", halfRT);
                 Graphics.Blit(source, destination, _mat, 3);   // depth-aware upsample + composite
-                RenderTexture.ReleaseTemporary(halfRT);
+                EngineCalls.GiveBack(halfRT);
             }
             else
                 Graphics.Blit(source, destination, _mat, 0);   // classic full-res march + composite
@@ -542,6 +541,8 @@ namespace FogSix.Source
                 FogFroxels.DestroyRT(hb.write);
                 hb.read = new RenderTexture(w, h, 0, RenderTextureFormat.ARGBHalf) { filterMode = FilterMode.Bilinear };
                 hb.write = new RenderTexture(w, h, 0, RenderTextureFormat.ARGBHalf) { filterMode = FilterMode.Bilinear };
+                EngineCalls.Prepare(hb.read);
+                EngineCalls.Prepare(hb.write);
                 hb.valid = false;   // resolution changed -> stale history, restart accumulation
             }
             return hb;
@@ -573,63 +574,18 @@ namespace FogSix.Source
         }
 
         // The glass/windows fog ANALYTICALLY from the global `_Density` (HeightFalloff, camY-ZeroLevel,
-        // GlobalDensity, 0) — proven by the slider changing them; NO MBOIT volume needed. Vanilla
-        // TOD_Scattering.OnRenderImageNormalMode sets it every frame, but our prefix skips that method, so it
-        // goes stale and the glass renders clear. We drive it ourselves. The game's GlobalDensity is pinned
-        // near-zero, so we weather-drive the density (fogValue01) to match our volumetric instead — and dim +
-        // clamp the colour, since the raw HDR sky colour blows out the glass's additive in-scatter. Height
-        // shape (HeightFalloff/ZeroLevel) comes from LevelSettings like vanilla (the component defaults to 0).
-        // The map's LevelSettings VALUES, captured by FogLevelSettingsPatch. Not the object: SPT 4.1 destroys the
-        // map's LevelSettings right after raid start (log-confirmed: Awake -> OnDestroy at spawn, no second
-        // instance), so every object lookup — FindObjectOfType, Singleton<LevelSettings>, a tracked reference —
-        // comes back null for the whole raid and the fog fell back to camPos.y: Ground Fog following the camera.
-        // ZeroLevel/HeightFalloff are serialized map data with no runtime writers, so the last capture holds.
-        private static LevelSettings _level;
-        private static bool _haveLevel;
-        private static float _levelZero, _levelFalloff;
-        private static bool _warnedNoLevel;
-
-        internal static void SetLevel(LevelSettings level)
-        {
-            _level = level;
-            Capture(level);
-        }
-
-        internal static void ClearLevel(LevelSettings level)
-        {
-            if (!ReferenceEquals(_level, level)) return;
-            Capture(level);   // keep its values: the raid continues after 4.1 destroys it
-            _level = null;
-        }
-
-        private static void Capture(LevelSettings level)
-        {
-            _haveLevel = true;
-            _levelZero = level.ZeroLevel;
-            _levelFalloff = level.HeightFalloff;
-            _warnedNoLevel = false;
-        }
-
-        private static bool LevelValues(out float zeroLevel, out float heightFalloff)
-        {
-            if (_level != null) Capture(_level);
-            zeroLevel = _levelZero;
-            heightFalloff = _levelFalloff;
-            if (!_haveLevel && !_warnedNoLevel)
-            {
-                _warnedNoLevel = true;
-                Plugin.MyLog.LogWarning("[FogSix] No LevelSettings captured — world-anchored fog falls back to the camera height.");
-            }
-            return _haveLevel;
-        }
-
+        // GlobalDensity, 0) — proven by the slider changing them; NO MBOIT volume needed. The game's own fog
+        // sets it every frame, but our prefix skips that method, so it goes stale and the glass renders clear:
+        // we drive it ourselves. The game's GlobalDensity is pinned near-zero, so we weather-drive the density
+        // (fogValue01) to match our volumetric instead — and dim + clamp the colour, since the raw HDR sky colour
+        // blows out the glass's additive in-scatter. Height shape (HeightFalloff/ZeroLevel) comes from the map
+        // like vanilla (LevelValues).
+        //
         // Set the glass's fog DENSITY (`_Density`) — the global the game's transparent "Global Fog/..." shaders
-        // read for HOW MUCH fog. Vanilla TOD_Scattering.OnRenderImageNormalMode sets it (line 176), but our
-        // prefix skips that method, so it goes stale and the glass renders clear. We drive it ourselves,
-        // weather-matched. HeightFalloff/ZeroLevel come from LevelSettings like vanilla (the component's own
-        // default to 0). The COLOUR is handled by BuildScatterTex — the glass reads it from a texture, not a
-        // colour global (ScatterColorMultiplier is ignored, hence the dead brightness slider earlier).
-        private static void DriveTransparentFog(TOD_Scattering scattering, Camera cam, float fogValue01)
+        // read for HOW MUCH fog, weather-matched. The COLOUR is handled by BuildScatterTex — the glass reads it
+        // from a texture, not a colour global (ScatterColorMultiplier is ignored, hence the dead brightness
+        // slider earlier).
+        private static void DriveTransparentFog(GameScattering scattering, Camera cam, float fogValue01)
         {
             if (!FogConfig.TransparentFog.Value) return;
             float heightFalloff = scattering.HeightFalloff;
@@ -639,7 +595,7 @@ namespace FogSix.Source
                 if (LevelValues(out float zl, out float hf)) { heightFalloff = hf; zeroLevel = zl; }
             }
             float density = fogValue01 * FogConfig.TransparentFogScale.Value;
-            Shader.SetGlobalVector("_Density",
+            EngineCalls.Publish("_Density",
                 new Vector4(heightFalloff, cam.transform.position.y - zeroLevel, density, 0f));
         }
 
@@ -690,9 +646,10 @@ namespace FogSix.Source
                     wrapMode = TextureWrapMode.Clamp,
                     filterMode = FilterMode.Bilinear,   // the glass upsamples it
                 };
+                EngineCalls.Prepare(st.rt);
             }
             Graphics.Blit(source, st.rt, _mat, 1); // pass 1 = fog scatter colour
-            Shader.SetGlobalTexture("_ScatteringTex", st.rt);
+            EngineCalls.Publish("_ScatteringTex", st.rt);
         }
 
         // Some window glass uses OPAQUE reflective shaders (`p0/Reflective/...`) that BSG left in the
@@ -703,43 +660,16 @@ namespace FogSix.Source
         // materials stream in). The self-fogging "Global Fog/..." glass isn't matched (it fogs itself).
         public static void FixGlassQueues()
         {
-            Material[] mats = Resources.FindObjectsOfTypeAll<Material>();
+            Material[] mats = EngineCalls.FindAll<Material>();
             for (int i = 0; i < mats.Length; i++)
             {
                 Material m = mats[i];
                 if (m == null || m.renderQueue < 2500) continue; // already opaque (incl. ones we've fixed) -> skip
                 Shader sh = m.shader;
-                if (sh != null && sh.name.StartsWith("p0/Reflective/"))
+                if (sh != null && EngineCalls.NameOf(sh).StartsWith("p0/Reflective/"))
                     m.renderQueue = 2000;
             }
             FogGlass.Apply(mats);
-        }
-
-        public static void LoadShader()
-        {
-            if (_mat != null || _triedLoad) return;
-            _triedLoad = true;
-            try
-            {
-                string bundlePath = Path.Combine(BepInEx.Paths.PluginPath, "FogSix", "Assets", "volfog");
-                AssetBundle bundle = AssetBundle.LoadFromFile(bundlePath);
-                if (bundle == null)
-                {
-                    Plugin.MyLog.LogError("[VolFog] Failed to load AssetBundle at " + bundlePath);
-                    return;
-                }
-                _mat = bundle.LoadAsset<Material>("volFogMat");
-                if (_mat == null)
-                    Plugin.MyLog.LogError("[FogSix] 'volFogMat' material not found in bundle.");
-                else
-                    Plugin.MyLog.LogInfo("[FogSix] Material loaded.");
-                FogGlass.TakeShaders(bundle.LoadAllAssets<Shader>());   // the window-shader port, if the bundle has it
-                bundle.Unload(false); // keep the shader/material in memory
-            }
-            catch (Exception ex)
-            {
-                Plugin.MyLog.LogError("[VolFog] " + ex.Message);
-            }
         }
 
         private static void UpdateWind()
@@ -748,7 +678,7 @@ namespace FogSix.Source
             _windFrame = Time.frameCount;
 
             Vector2 wind = Vector2.zero;
-            WeatherController wc = WeatherController.Instance;
+            GameWeather wc = GameWeather.Instance;
             if (wc != null && wc.WeatherCurve != null)
                 wind = wc.WeatherCurve.Wind;
 
