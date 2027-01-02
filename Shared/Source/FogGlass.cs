@@ -6,6 +6,7 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
+using System;
 using System.Collections.Generic;
 using System.Text;
 using UnityEngine;
@@ -28,6 +29,7 @@ namespace FogSix.Source
         // Resources.UnloadUnusedAssets, which leaves alone what a static field still reaches.
         private static readonly Dictionary<int, Shader> _orig = new Dictionary<int, Shader>();
         private static bool _broken;
+        private static int _swapped;
         private static int _histogramScene = -1;
 
         public static void TakeShaders(Shader[] shaders)
@@ -42,43 +44,46 @@ namespace FogSix.Source
                 Plugin.MyLog.LogInfo("[FogSix] Glass ports in bundle: " + string.Join(", ", _ours.Keys));
         }
 
-        // Hit every material once per scan pass. `mats` is the scan FixGlassQueues already did.
-        public static void Apply(Material[] mats)
+        // A pass over every material: BeginPass, Take for each, EndPass. FixGlassQueues takes several frames for it.
+        public static void BeginPass()
         {
-            if (mats == null) return;
-            if (FogConfig.Debug.Value) LogHistogram(mats);
-            if (!FogConfig.VolumetricGlass.Value) { RestoreAll(); return; }
-            if (_broken || _ours.Count == 0) return;
-            int swapped = 0;
-            for (int i = 0; i < mats.Length; i++)
+            _swapped = 0;
+            if (FogConfig.Debug.Value) LogHistogram();
+            if (!FogConfig.VolumetricGlass.Value) RestoreAll();
+        }
+
+        public static void Take(Material m)
+        {
+            if (_broken || _ours.Count == 0 || !FogConfig.VolumetricGlass.Value) return;
+            Shader previous = m.shader;
+            if (previous == null) return;
+            string name = EngineCalls.NameOf(previous);
+            if (!name.StartsWith(GamePrefix, StringComparison.Ordinal)) return;
+            if (!_ours.TryGetValue(name.Substring(GamePrefix.Length), out Shader port)) return;
+            int queue = m.renderQueue;   // the swap resets the queue to the shader's default
+            EngineCalls.Hold(previous);   // maybe no material uses it any more, RestoreAll needs it
+            m.shader = port;
+            m.renderQueue = queue;
+            // A variant-stripped bundle shader has no native property data in the player (the POMSix
+            // lesson): revert and stop, so a bad bundle fails safe to the game's glass.
+            if (!EngineCalls.HasProperty(m, Canary))
             {
-                Material m = mats[i];
-                if (m == null || m.shader == null) continue;
-                string name = EngineCalls.NameOf(m.shader);
-                if (!name.StartsWith(GamePrefix)) continue;
-                if (!_ours.TryGetValue(name.Substring(GamePrefix.Length), out Shader port)) continue;
-                int queue = m.renderQueue;   // the swap resets the queue to the shader's default
-                Shader previous = m.shader;
-                EngineCalls.Hold(previous);   // maybe no material uses it any more, RestoreAll needs it
-                m.shader = port;
+                m.shader = previous;
                 m.renderQueue = queue;
-                // A variant-stripped bundle shader has no native property data in the player (the POMSix
-                // lesson): revert and stop, so a bad bundle fails safe to the game's glass.
-                if (!EngineCalls.HasProperty(m, Canary))
-                {
-                    m.shader = previous;
-                    m.renderQueue = queue;
-                    _broken = true;
-                    Plugin.MyLog.LogError("[FogSix] Glass port '" + port.name + "' has no usable compiled data in-game "
-                        + "(shader stripping at bundle build?). Windows keep the game's shader.");
-                    RestoreAll();
-                    return;
-                }
-                _orig[m.GetInstanceID()] = previous;
-                swapped++;
+                _broken = true;
+                Plugin.MyLog.LogError("[FogSix] Glass port '" + port.name + "' has no usable compiled data in-game "
+                    + "(shader stripping at bundle build?). Windows keep the game's shader.");
+                RestoreAll();
+                return;
             }
-            if (swapped > 0)
-                Plugin.MyLog.LogInfo("[FogSix] Volumetric glass shader swapped onto " + swapped + " materials (" + _orig.Count + " total)");
+            _orig[m.GetInstanceID()] = previous;
+            _swapped++;
+        }
+
+        public static void EndPass()
+        {
+            if (_swapped > 0 && !_broken)
+                Plugin.MyLog.LogInfo("[FogSix] Volumetric glass shader swapped onto " + _swapped + " materials (" + _orig.Count + " total)");
         }
 
         public static void RestoreAll()
@@ -101,20 +106,22 @@ namespace FogSix.Source
         // Config toggle: re-run over the live materials.
         public static void OnToggle()
         {
-            if (FogConfig.VolumetricGlass.Value) Apply(EngineCalls.FindAll<Material>());
-            else RestoreAll();
+            BeginPass();
+            if (!FogConfig.VolumetricGlass.Value) return;
+            foreach (Material m in EngineCalls.FindAll<Material>())
+                if (m != null) Take(m);
+            EndPass();
         }
 
         // Which transparent shaders this map actually uses, once per scene — tells us what else needs a port.
-        private static void LogHistogram(Material[] mats)
+        private static void LogHistogram()
         {
             int scene = GameScenes.GetActiveScene().handle;
             if (scene == _histogramScene) return;
             _histogramScene = scene;
             var counts = new Dictionary<string, int>();
-            for (int i = 0; i < mats.Length; i++)
+            foreach (Material m in EngineCalls.FindAll<Material>())
             {
-                Material m = mats[i];
                 if (m == null || m.shader == null || m.renderQueue < 2500) continue;
                 counts.TryGetValue(EngineCalls.NameOf(m.shader), out int c);
                 counts[EngineCalls.NameOf(m.shader)] = c + 1;

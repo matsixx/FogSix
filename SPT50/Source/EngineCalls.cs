@@ -6,6 +6,7 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
+using EFT.EnvironmentEffect;
 using Il2CppInterop.Runtime;
 using Il2CppInterop.Runtime.InteropTypes;
 using Il2CppInterop.Runtime.InteropTypes.Arrays;
@@ -32,28 +33,34 @@ namespace FogSix.Source
         public static HashSet<T> Set<T>() where T : Il2CppObjectBase => new HashSet<T>(SameObject<T>.Test);
 
         //--- objects ---------------------------------------------------------------------------------------------
-        // Every object of a type that is loaded, assets included / that is active in a scene
-        public static T[] FindAll<T>() where T : Object
+        // Every object of a type that is loaded, assets included / that is active in a scene. Each gets its wrapper when it
+        // is its turn: that is most of the work, and who spreads a search over frames spreads that too.
+        public static IEnumerable<T> FindAll<T>() where T : Object
         {
-            _shaderNames.Clear();   // by address: only good for one search
             Il2CppReferenceArray<Object> found = Resources.FindObjectsOfTypeAll(Il2CppType.Of<T>());
-            T[] typed = new T[found.Length];
-            for (int index = 0; index < typed.Length; index++) typed[index] = found[index].TryCast<T>();
-            return typed;
+            for (int index = 0; index < found.Length; index++) yield return found[index].TryCast<T>();
         }
 
-        public static List<T> FindInScenes<T>() where T : Component
+        public static IEnumerable<T> FindInScenes<T>() where T : Component
         {
-            List<T> active = new List<T>();
             foreach (T component in FindAll<T>())
-                if (component != null && component.gameObject.activeInHierarchy) active.Add(component);   // not prefabs
-            return active;
+                if (component != null && component.gameObject.activeInHierarchy) yield return component;   // not prefabs
         }
 
+        // They all hang under the game's manager of them. Looking for a script of the game's in the whole map takes long
+        // (60 ms on Customs): the engine goes through every script there is.
         public static IEnumerable<IndoorBox> FindIndoorBoxes()
         {
-            foreach (EFT.EnvironmentEffect.IndoorTrigger trigger in FindInScenes<EFT.EnvironmentEffect.IndoorTrigger>())
-                yield return new IndoorBox(trigger);
+            EnvironmentManagerBase manager = EnvironmentManagerBase.Instance;
+            IEnumerable<IndoorTrigger> triggers;
+            if (manager != null)
+            {
+                List<IndoorTrigger> under = new List<IndoorTrigger>();
+                Under(manager, false, under);
+                triggers = under;
+            }
+            else triggers = FindInScenes<IndoorTrigger>();
+            foreach (IndoorTrigger trigger in triggers) yield return new IndoorBox(trigger);
         }
 
         // The components of a type on this object and everything under it, in place of what the list held
@@ -67,10 +74,17 @@ namespace FogSix.Source
         // Unity's own "is it gone" test, without the call into the game
         public static unsafe bool Gone(Object thing) => *(IntPtr*)(thing.Pointer + CachedPointer) == IntPtr.Zero;
 
-        // Reading a name copies the text out of the game, and a map's materials share few shaders.
+        // Reading a name copies the text out of the game, and a map's materials share few shaders. By address: that can be
+        // another shader's in a later frame.
         private static readonly Dictionary<IntPtr, string> _shaderNames = new Dictionary<IntPtr, string>();
+        private static int _namesFrame = -1;
         public static string NameOf(Shader shader)
         {
+            if (Time.frameCount != _namesFrame)
+            {
+                _namesFrame = Time.frameCount;
+                _shaderNames.Clear();
+            }
             if (!_shaderNames.TryGetValue(shader.Pointer, out string name)) _shaderNames[shader.Pointer] = name = shader.name;
             return name;
         }

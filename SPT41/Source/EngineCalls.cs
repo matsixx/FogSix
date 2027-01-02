@@ -20,7 +20,14 @@ namespace FogSix.Source
         // Every object of a type that is loaded, assets included / that is active in a scene
         public static T[] FindAll<T>() where T : Object => Resources.FindObjectsOfTypeAll<T>();
         public static T[] FindInScenes<T>() where T : Object => Object.FindObjectsOfType<T>();
-        public static IndoorBox[] FindIndoorBoxes() => Object.FindObjectsOfType<IndoorBox>();
+        // They all hang under the game's manager of them. Looking for a script of the game's in the whole map takes long:
+        // the engine goes through every script there is.
+        public static IndoorBox[] FindIndoorBoxes()
+        {
+            EnvironmentManagerBase manager = EnvironmentManagerBase.Instance;
+            return manager != null ? manager.GetComponentsInChildren<IndoorBox>() : Object.FindObjectsOfType<IndoorBox>();
+        }
+
         // The components of a type on this object and everything under it, in place of what the list held
         public static void Under<T>(Component root, bool switchedOffToo, List<T> into) => root.GetComponentsInChildren(switchedOffToo, into);
 

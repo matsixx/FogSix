@@ -60,9 +60,11 @@ namespace FogSix
             foreach (float d in delays)
             {
                 yield return new WaitForSeconds(d);
-                FogRenderer.FixGlassQueues();
-                FogLights.Rescan();
+                yield return StartCoroutine(FogRenderer.FixGlassQueues());   // a frame each, or several: no hitch
+                yield return StartCoroutine(FogLights.Rescan());
+                yield return null;
                 FogShadows.Rescan();
+                yield return null;
                 FogInteriors.Rescan();
             }
             _loadScan = null;

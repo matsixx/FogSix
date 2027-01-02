@@ -7,6 +7,7 @@
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
 using System;
+using System.Collections;
 using System.Diagnostics;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -25,6 +26,8 @@ namespace FogSix.Source
         private static int _sceneCount = -1;
         private static int _nextScan;
         private static float _loadedAt, _lastTick = float.NegativeInfinity;
+        private static IEnumerator _scan;   // the one that is running, spread over frames
+        private static double _longest;     // ms it took of one frame
 
         // Every frame in which the game would draw fog
         public static void Tick()
@@ -38,6 +41,7 @@ namespace FogSix.Source
             {
                 FogLights.WaitForScan();
                 FogInteriors.Forget();   // the boxes of the map before
+                _scan = null;
             }
             if (sceneCount != _sceneCount || now - _lastTick > NewMapPause)
             {
@@ -47,23 +51,29 @@ namespace FogSix.Source
             }
             _lastTick = now;
 
-            if (_nextScan >= SecondsAfterLoad.Length || now < _loadedAt + SecondsAfterLoad[_nextScan]) return;
-            _nextScan++;
-            Scan();
-            _lastTick = Time.realtimeSinceStartup;   // a slow scan is no pause
+            if (_scan == null)
+            {
+                if (_nextScan >= SecondsAfterLoad.Length || now < _loadedAt + SecondsAfterLoad[_nextScan]) return;
+                _nextScan++;
+                _scan = Scan(_nextScan, Time.frameCount);
+                _longest = 0.0;
+            }
+            Stopwatch watch = Stopwatch.StartNew();
+            bool more = _scan.MoveNext();
+            _longest = Math.Max(_longest, watch.Elapsed.TotalMilliseconds);
+            if (!more) _scan = null;
         }
 
-        private static void Scan()
+        private static IEnumerator Scan(int number, int firstFrame)
         {
-            Stopwatch watch = Stopwatch.StartNew();
-            FogRenderer.FixGlassQueues();
-            double glass = watch.Elapsed.TotalMilliseconds;
-            FogLights.Rescan();
-            double lights = watch.Elapsed.TotalMilliseconds;
+            for (IEnumerator windows = FogRenderer.FixGlassQueues(); windows.MoveNext();) yield return null;
+            yield return null;
+            for (IEnumerator lights = FogLights.Rescan(); lights.MoveNext();) yield return null;
+            yield return null;
             FogInteriors.Rescan();
-            double interiors = watch.Elapsed.TotalMilliseconds;
-            Plugin.MyLog.LogInfo($"[FogSix] Map scan {_nextScan} of {SecondsAfterLoad.Length}: {FogLights.TrackedCount} lights, " +
-                $"{FogInteriors.Count} indoor boxes. Took {interiors:0} ms (windows {glass:0}, lights {lights - glass:0}, boxes {interiors - lights:0}).");
+            yield return null;
+            Plugin.MyLog.LogInfo($"[FogSix] Map scan {number} of {SecondsAfterLoad.Length}: {FogLights.TrackedCount} lights, " +
+                $"{FogInteriors.Count} indoor boxes. Over {Time.frameCount - firstFrame} frames, at most {_longest:0.0} ms of one.");
         }
     }
 

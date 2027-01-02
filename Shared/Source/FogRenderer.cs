@@ -6,6 +6,8 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
+using System;
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -658,18 +660,24 @@ namespace FogSix.Source
         // opaque queue (2000) renders them PIXEL-IDENTICAL but BEFORE the fog -> they get fogged (and it fixes
         // their transparent-sort glitches too). Called from Plugin at raid load (a few passes, since map
         // materials stream in). The self-fogging "Global Fog/..." glass isn't matched (it fogs itself).
-        public static void FixGlassQueues()
+        // A map has thousands of materials: spread over frames.
+        public static IEnumerator FixGlassQueues()
         {
-            Material[] mats = EngineCalls.FindAll<Material>();
-            for (int i = 0; i < mats.Length; i++)
+            FogGlass.BeginPass();
+            FrameShare share = FrameShare.Take();
+            foreach (Material m in EngineCalls.FindAll<Material>())
             {
-                Material m = mats[i];
-                if (m == null || m.renderQueue < 2500) continue; // already opaque (incl. ones we've fixed) -> skip
-                Shader sh = m.shader;
-                if (sh != null && EngineCalls.NameOf(sh).StartsWith("p0/Reflective/"))
-                    m.renderQueue = 2000;
+                if (share.Used) { yield return null; share = FrameShare.Take(); }
+                if (m == null) continue;
+                if (m.renderQueue >= 2500) // below: already opaque (incl. ones we've fixed)
+                {
+                    Shader sh = m.shader;
+                    if (sh != null && EngineCalls.NameOf(sh).StartsWith("p0/Reflective/", StringComparison.Ordinal))
+                        m.renderQueue = 2000;
+                }
+                FogGlass.Take(m);
             }
-            FogGlass.Apply(mats);
+            FogGlass.EndPass();
         }
 
         private static void UpdateWind()

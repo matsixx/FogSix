@@ -6,6 +6,7 @@
 // but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
 // See LICENSE.txt for the full license, or <https://www.gnu.org/licenses/>.
 
+using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -88,11 +89,16 @@ namespace FogSix.Source
 
         // One-time bootstrap for STATIC map lights (streetlamps, room lights) — called at raid load
         // (Plugin) only, never repeated mid-raid.
-        public static void Rescan()
+        // Spread over frames.
+        public static IEnumerator Rescan()
         {
             _scanned = true;
+            FrameShare share = FrameShare.Take();
             foreach (Light l in EngineCalls.FindInScenes<Light>())
+            {
+                if (share.Used) { yield return null; share = FrameShare.Take(); }
                 Register(l, false);
+            }
         }
 
         // Called from FogLightSpawnPatch whenever a weapon becomes a character's active hand controller — the one
@@ -154,7 +160,8 @@ namespace FogSix.Source
             long tStart = System.Diagnostics.Stopwatch.GetTimestamp();
 
             // Bootstrap fallback only (Plugin's raid-load scan already does this) — never a recurring timer.
-            if (!_scanned) Rescan();
+            if (!_scanned)
+                for (IEnumerator scan = Rescan(); scan.MoveNext();) { }
 
             Vector3 camPos = cam.transform.position;
             float rangeMul = FogConfig.LocalLightRange.Value;
